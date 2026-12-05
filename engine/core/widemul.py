@@ -54,3 +54,35 @@ def write_double_result(lifter, low, high, width):
     else:
         m.set_reg('rax', low, width)
         m.set_reg('rdx', high, width)
+
+
+def exact_divide(arena, high, low, divisor, width, signed=False):
+    """Fold a concrete double-width dividend; refuse symbolic inputs and #DE."""
+    if width not in (8, 16, 32, 64):
+        return None
+    high_value, low_value, divisor_value = (
+        arena.as_const(operand) for operand in (high, low, divisor))
+    if high_value is None or low_value is None or divisor_value is None:
+        return None
+    limit = 1 << width
+    mask = limit - 1
+    dividend = ((high_value & mask) << width) | (low_value & mask)
+    divisor_value &= mask
+    if divisor_value == 0:
+        return None
+    if signed:
+        if dividend & (1 << (2 * width - 1)):
+            dividend -= 1 << (2 * width)
+        if divisor_value & (1 << (width - 1)):
+            divisor_value -= limit
+        quotient = abs(dividend) // abs(divisor_value)
+        if (dividend < 0) != (divisor_value < 0):
+            quotient = -quotient
+        remainder = dividend - quotient * divisor_value
+        if not -(limit >> 1) <= quotient < limit >> 1:
+            return None
+    else:
+        quotient, remainder = divmod(dividend, divisor_value)
+        if quotient >= limit:
+            return None
+    return quotient & mask, remainder & mask

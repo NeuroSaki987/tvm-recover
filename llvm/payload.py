@@ -59,7 +59,7 @@ import pdbedit  # noqa: E402
 import peedit  # noqa: E402
 import toolchain  # noqa: E402
 import whole as W  # noqa: E402
-from lower_llvm import HazardError, _type_hint, _undef_names, hazard_lint  # noqa: E402
+from lower_llvm import HazardError, _type_hint, _block_undef_names, hazard_lint  # noqa: E402
 
 DEFAULT_LISTINGS = ROOT / 'out' / 'hard-cases-listings-final'
 
@@ -271,10 +271,9 @@ def emit_module(paths: list[Path], fuel: int = FUEL,
     table: list[str] = []
     for _p, fn in parsed:
         for b in fn.blocks:
-            for st in b.stmts:
-                for name in _undef_names(st):
-                    if name not in table:
-                        table.append(name)
+            for name in _block_undef_names(b):
+                if name not in table:
+                    table.append(name)
     table.sort()
     bodies: list[str] = []
     manifests: list[dict] = []

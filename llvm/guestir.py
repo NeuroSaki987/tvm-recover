@@ -33,6 +33,9 @@ REGS = ("rax", "rbx", "rcx", "rdx", "rsp", "rbp", "rsi", "rdi",
 CTX_LAYOUT = {reg: 8 * i for i, reg in enumerate(REGS)}
 FLAG_BITS = {"cf": 0, "pf": 2, "af": 4, "zf": 6, "sf": 7, "df": 10, "of": 11}
 PACK_BASE = 2  # RFLAGS bit 1 is always set on x86-64
+UNDEFINED_FLAG_PREFIXES = (
+    'flag_', 'init_', 'mul_undefined_', 'imul_undefined_', 'div_undefined_',
+)
 
 _INFIX = {
     # Lowest precedence first. The listing prints two-operand lines with already-named operands, so
@@ -293,7 +296,7 @@ class ExprParser:
             if body in FLAG_BITS:
                 return ('undef', name)
             return ('opaque_name', name)
-        if name.startswith('mul_undefined_') or name.startswith('imul_undefined_'):
+        if name.startswith(('mul_undefined_', 'imul_undefined_', 'div_undefined_')):
             return ('undef', name)
         if name.startswith('box'):
             # **The result of an instruction the lifter does not model.** `core/lift64.py::_box`
@@ -577,7 +580,7 @@ def parse_listing(text: str, path: Path | None = None) -> Function:
                     # width to print -- and `whole.cond()` then refused the function with "branch
                     # condition 'flag_cf' has no width": three driver roots lost to a width that is
                     # 1 by definition (`test` consumes bits, and `interp` reads a flag as one bit too).
-                    if cur.cond.startswith('flag_') or cur.cond.startswith('init_'):
+                    if cur.cond.startswith(UNDEFINED_FLAG_PREFIXES):
                         cur.cond_width = 1
             for vm_ in _RE_WHEN.finditer(st.text):
                 if vm_.group(1) == '0':

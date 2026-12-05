@@ -168,6 +168,23 @@ def fold_bin(arena, op: str, a: int, b: int, width: int) -> int | None:
     # x & all-ones / x | all-ones
     full = _mask(width)
     if op == "and":
+        for value, constant in ((a, b), (b, a)):
+            constant_value = _const(arena, constant)
+            if constant_value is not None and constant_value & ~arena.zbits(value) == 0:
+                return arena.const(0, width)
+        for value, other in ((a, b), (b, a)):
+            node = _node(arena, other)
+            if node is not None and node[0] == "bin" and node[1] == "xor":
+                if node[2] == value:
+                    return arena.bin("and", value, arena.un("not", node[3], width), width)
+                if node[3] == value:
+                    return arena.bin("and", value, arena.un("not", node[2], width), width)
+        for union, exclusive, result in ((na, nb, b), (nb, na, a)):
+            if (union is not None and exclusive is not None
+                    and union[0] == exclusive[0] == "bin"
+                    and union[1] == "or" and exclusive[1] == "xor"
+                    and set(union[2:4]) == set(exclusive[2:4])):
+                return result
         cb = _const(arena, b)
         if cb == full:
             return a
@@ -180,6 +197,13 @@ def fold_bin(arena, op: str, a: int, b: int, width: int) -> int | None:
         if na is not None and na[0] == "un" and na[1] == "not" and na[2] == b:
             return arena.const(0, width)
     if op == "or":
+        for value, other in ((a, b), (b, a)):
+            node = _node(arena, other)
+            if node is not None and node[0] == "bin" and node[1] == "xor":
+                if node[2] == value:
+                    return arena.bin("or", value, node[3], width)
+                if node[3] == value:
+                    return arena.bin("or", value, node[2], width)
         cb = _const(arena, b)
         if cb == 0:
             return a
@@ -212,6 +236,21 @@ def fold_bin(arena, op: str, a: int, b: int, width: int) -> int | None:
 
     # ---- additive cancellation: (x + y) - y = x, (x - y) + y = x ----------
     if op in ("add", "sub"):
+        if op == "add":
+            for intersection, union in ((na, nb), (nb, na)):
+                if (intersection is not None and union is not None
+                        and intersection[0] == union[0] == "bin"
+                        and intersection[1] == "and" and union[1] == "or"
+                        and set(intersection[2:4]) == set(union[2:4])):
+                    return arena.bin("add", intersection[2], intersection[3], width)
+            if nb is not None and nb[0] == "bin" and nb[1] == "sub" and nb[3] == a:
+                return nb[2]
+        elif nb is not None and nb[0] == "bin":
+            if nb[1] == "sub" and nb[2] == a:
+                return nb[3]
+            if nb[1] == "and" and a in nb[2:4]:
+                other = nb[3] if nb[2] == a else nb[2]
+                return arena.bin("and", a, arena.un("not", other, width), width)
         # (x + y) - y  /  (x - y) + y  /  (y + x) - y
         if na is not None and na[0] == "bin" and na[1] in ("add", "sub"):
             inner_op, p, q = na[1], na[2], na[3]

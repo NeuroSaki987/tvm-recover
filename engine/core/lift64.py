@@ -1921,7 +1921,8 @@ def _h_movabs(L: Lifter, insn, ip, nxt):
 
 def _h_lea(L: Lifter, insn, ip, nxt):
     addr = L.mem_address(insn)
-    L.write_op(insn, 0, addr, 64)
+    width = L.op_width(insn, 0)
+    L.write_op(insn, 0, L.a._fit(addr, width), width)
     return "next", nxt
 
 
@@ -2341,6 +2342,28 @@ def _h_mul(L: Lifter, insn, ip, nxt):
     return "next", nxt
 
 
+def _h_div(lifter: Lifter, instruction, address, next_address):
+    from .widemul import exact_divide, write_double_result
+    arena, machine = lifter.a, lifter.m
+    width = lifter.op_width(instruction, 0)
+    low = machine.reg("rax", width)
+    high = (machine.reg("ah", 8) if width == 8 else machine.reg("rdx", width))
+    divisor = lifter.read_op(instruction, 0)
+    result = exact_divide(arena, high, low, divisor, width,
+                          signed=instruction.mnemonic == "idiv")
+    if result is None:
+        raise _Unsupported("DIV/IDIV with a symbolic operand, or a divide error")
+    quotient, remainder = result
+    write_double_result(lifter, arena.const(quotient, width),
+                        arena.const(remainder, width), width)
+    for flag in ("cf", "of", "sf", "zf", "af", "pf"):
+        reference = arena.opaque(f"div_undefined_{flag}#{lifter.steps}", 8)
+        machine.set_flag(flag, reference)
+        lifter.local_effects.append((reference, dict(
+            kind="undefined_flag", flag=flag, site=address, step=lifter.steps)))
+    return "next", next_address
+
+
 def _h_push(L: Lifter, insn, ip, nxt):
     from .stackops import push
     w = L.op_width(insn, 0)
@@ -2505,6 +2528,8 @@ _HANDLERS = {
     "sbb": _h_sbb,
     "imul": _h_imul,
     "mul": _h_mul,
+    "div": _h_div,
+    "idiv": _h_div,
     "shl": _shift("shl"),
     "sal": _shift("shl"),
     "shr": _shift("shr"),

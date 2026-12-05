@@ -67,6 +67,7 @@ class Arena:
     def __init__(self) -> None:
         self.nodes: list[tuple] = []
         self._intern: dict[tuple, int] = {}
+        self._unary_cache: dict[tuple, int] = {}
         self._zbits: list[int] = []
         self._obits: list[int] = []
         self._shash: list[int] = []
@@ -1222,6 +1223,11 @@ class Arena:
                 return self.const(decided, width)
             return self._add(("bin", op, a, b, width))
 
+        from .mba import fold_bin
+        folded = fold_bin(self, op, a, b, width)
+        if folded is not None:
+            return folded
+
         # --- annihilators and identities
         if op == "and":
             if ca == 0 or cb == 0:
@@ -1354,9 +1360,29 @@ class Arena:
 
         # --- canonical operand order for commutative ops, so that interning
         # merges `A + B` written two ways.
+        if op in ("add", "or", "xor"):
+            folded = self._fold_const_chain(op, a, b, width)
+            if folded is not None:
+                return folded
         if op in ("add", "mul", "and", "or", "xor") and b < a:
             a, b = b, a
         return self._add(("bin", op, a, b, width))
+
+    def _fold_const_chain(self, op: str, left: int, right: int, width: int) -> int | None:
+        """Combine adjacent constants under associative arithmetic and bitwise ops."""
+        for inner, constant in ((left, right), (right, left)):
+            constant_value = self.as_const(constant)
+            if constant_value is None:
+                continue
+            node = self.nodes[inner]
+            if node[0] != "bin" or node[1] != op or node[4] != width:
+                continue
+            for symbol, nested in ((node[2], node[3]), (node[3], node[2])):
+                nested_value = self.as_const(nested)
+                if nested_value is not None:
+                    combined = _fold_bin(op, nested_value, constant_value, width)
+                    return self.bin(op, symbol, self.const(combined, width), width)
+        return None
 
     def _not_bool(self, r: int, width: int) -> int:
         return self.bin("xor", r, self.const(1, width), width)
@@ -1368,6 +1394,15 @@ class Arena:
         return self.zext(r, width) if w < width else self.trunc(r, width)
 
     def un(self, op: str, a: int, width: int) -> int:
+        key = (op, a, width)
+        cached = self._unary_cache.get(key)
+        if cached is not None:
+            return cached
+        result = self._fold_un(op, a, width)
+        self._unary_cache[key] = result
+        return result
+
+    def _fold_un(self, op: str, a: int, width: int) -> int:
         assert op in UN_OPS, op
         if self.width(a) != width:
             a = self._fit(a, width)
