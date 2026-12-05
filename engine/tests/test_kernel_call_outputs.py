@@ -100,3 +100,21 @@ def test_four_byte_output_preserves_adjacent_bytes():
     lifter._guest_call(None, 0x1100, 0x1106, 0x4000)
     assert arena.as_const(machine.load(arena.const(0x9000, 64), 4, 2, lambda _: None)) is None
     assert arena.as_const(machine.load(arena.const(0x9004, 64), 4, 2, lambda _: None)) == 0x12345678
+
+
+def test_module_names_are_case_insensitive_but_symbols_remain_exact():
+    assert import_region("NTOSKRNL.EXE!ZwCreateSection",
+                         {"rcx": 0x9000}) == [(0x9000, 0x9008)]
+    assert import_region("advapi32.DLL!InitializeSecurityDescriptor",
+                         {"rcx": 0x9000}) == [(0x9000, 0x9028)]
+    assert import_region("NTOSKRNL.EXE!zwcreatesection", {"rcx": 0x9000}) is None
+
+
+def test_uppercase_kernel_module_still_invalidates_stack_output():
+    arena, machine, lifter = call_state("ObReferenceObjectByHandle")
+    lifter.imports[0x4000] = ("NTOSKRNL.EXE", "ObReferenceObjectByHandle")
+    machine.store(arena.const(0x10020, 64), arena.const(0x9000, 64), 8, 1)
+    machine.store(arena.const(0x10028, 64), arena.const(0, 64), 8, 1)
+    machine.store(arena.const(0x9000, 64), arena.const(23, 64), 8, 1)
+    lifter._guest_call(None, 0x1100, 0x1106, 0x4000)
+    assert arena.as_const(machine.load(arena.const(0x9000, 64), 8, 2, lambda _: None)) is None

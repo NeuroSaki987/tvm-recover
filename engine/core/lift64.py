@@ -1740,7 +1740,7 @@ class Lifter:
                     offset = int(location[5:]) * 8
                     address = self.a.bin("add", self.m.reg("rsp", 64),
                                          self.a.const(offset, 64), 64)
-                    output_values[location] = self.m.load(address, 8, ip, self.img.image_u8)
+                    output_values[location] = self.load_at(address, 8, ip)
             concrete_outputs = {
                 location: self.a.as_const(value) for location, value in output_values.items()
             }

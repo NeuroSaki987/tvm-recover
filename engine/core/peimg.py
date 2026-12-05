@@ -404,12 +404,14 @@ class PeImage:
         An address outside the image is not the image's business: the engine's
         own memory model covers it.
         """
-        sec = self.section_for_va(va)
-        if sec is None:
-            return True
+        end = va + max(size, 1)
         if self.is_loader_bound(va, size):
             return False
-        return not sec.writable and va + max(size, 1) <= sec.end
+        sec = self.section_for_va(va)
+        if sec is None:
+            return not any(va < section.end and section.va < end
+                           for section in self.sections)
+        return not sec.writable and end <= sec.end
 
     def summary(self) -> str:
         kind = "PE32+" if self.is64 else "PE32"

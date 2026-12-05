@@ -63,14 +63,21 @@ OPTIONAL_OUTPUTS = {
 }
 
 
+def _signature_key(name: str) -> str:
+    module, separator, symbol = name.partition("!")
+    return f"{module.casefold()}{separator}{symbol}"
+
+
+_IMPORT_OUTPUTS = {
+    _signature_key(name): () if output is None else (output,)
+    for name, output in IMPORT_WRITES.items()
+}
+_IMPORT_OUTPUTS.update(KERNEL_OUTPUTS)
+
+
 def import_outputs(name: str) -> tuple[tuple[str, int], ...] | None:
     """Output pointer locations and byte lengths, or None for an unknown signature."""
-    if name in KERNEL_OUTPUTS:
-        return KERNEL_OUTPUTS[name]
-    if name not in IMPORT_WRITES:
-        return None
-    output = IMPORT_WRITES[name]
-    return () if output is None else (output,)
+    return _IMPORT_OUTPUTS.get(_signature_key(name))
 
 
 def import_region(name: str, args) -> list[tuple[int, int]] | None:
@@ -88,7 +95,7 @@ def import_region(name: str, args) -> list[tuple[int, int]] | None:
         value = args.get(location)
         if value is None:
             continue
-        if value == 0 and location in OPTIONAL_OUTPUTS.get(name, ()):
+        if value == 0 and location in OPTIONAL_OUTPUTS.get(_signature_key(name), ()):
             continue
         regions.append((value, value + length))
     return regions

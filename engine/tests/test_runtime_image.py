@@ -57,3 +57,28 @@ def test_read_must_stay_within_one_read_only_section():
     assert not image.foldable(0x1220, 1)
     assert not image.foldable(0x13ff, 2)
     assert image.foldable(0x11ff, 0)
+
+
+def test_stack_output_pointer_in_bss_is_runtime_unknown():
+    image = runtime_image(b"\xc3")
+    image._imports = {0x4000: ("ntoskrnl.exe", "ObReferenceObjectByHandle")}
+    arena = Arena()
+    machine = Machine(arena, 0x1200)
+    lifter = Lifter(image, machine, arena, 0x1000, 0x1200)
+    machine.store(arena.const(0x9000, 64), arena.const(23, 64), 8, 1)
+    lifter._guest_call(None, 0x1100, 0x1106, 0x4000)
+    assert arena.as_const(machine.load(arena.const(0x9000, 64), 8, 2, lambda _: None)) is None
+
+
+def test_read_starting_in_gap_cannot_fold_bytes_from_writable_section():
+    image = runtime_image(b"\xc3")
+    image.sections[0] = Section(".tvm0", 0x1000, 0x100, 0, 0x100, 0x60000020, 0)
+    image._starts = [(section.va, section) for section in image.sections]
+    image._by_name = {section.name: section for section in image.sections}
+    arena = Arena()
+    machine = Machine(arena, 0x10000)
+    lifter = Lifter(image, machine, arena, 0x1000, 0x1100)
+    machine.store(arena.const(0x11fc, 64), arena.const(0x11223344, 32), 4, 1)
+    assert not image.foldable(0x11fc, 8)
+    assert image.foldable(0x11f8, 8)
+    assert arena.as_const(lifter.load_at(arena.const(0x11fc, 64), 8, 2)) is None
