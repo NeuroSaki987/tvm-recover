@@ -50,23 +50,45 @@ IMPORT_WRITES: dict[str, tuple[str, int] | None] = {
 
 ARG_ORDER = ("rcx", "rdx", "r8", "r9")
 
+KERNEL_OUTPUTS: dict[str, tuple[tuple[str, int], ...]] = {
+    "ntoskrnl.exe!ZwOpenFile": (("rcx", 8), ("r9", 16)),
+    "ntoskrnl.exe!ZwCreateSection": (("rcx", 8),),
+    "ntoskrnl.exe!MmMapViewInSystemSpace": (("rdx", 8), ("r8", 8)),
+    "ntoskrnl.exe!ObReferenceObjectByHandle": (("stack4", 8), ("stack5", 8)),
+    "ntoskrnl.exe!RtlImageDirectoryEntryToData": (("r9", 4),),
+}
+
+OPTIONAL_OUTPUTS = {
+    "ntoskrnl.exe!ObReferenceObjectByHandle": frozenset(("stack5",)),
+}
+
+
+def import_outputs(name: str) -> tuple[tuple[str, int], ...] | None:
+    """Output pointer locations and byte lengths, or None for an unknown signature."""
+    if name in KERNEL_OUTPUTS:
+        return KERNEL_OUTPUTS[name]
+    if name not in IMPORT_WRITES:
+        return None
+    output = IMPORT_WRITES[name]
+    return () if output is None else (output,)
+
 
 def import_region(name: str, args) -> list[tuple[int, int]] | None:
     """`[(lo, hi)]` for the memory a named import writes, or None if the callee is not described.
 
-    None and `[]` are different answers and the difference is load-bearing: `[]` means the signature
-    says the callee writes nothing, None means this table has never seen it and the caller must fall
-    back to the conservative rule.
+    None means the signature is unknown. The list contains only concrete outputs;
+    callers must also invalidate symbolic pointers from `import_outputs`. An empty
+    list may describe a read-only call or outputs whose addresses are all symbolic.
     """
-    if name not in IMPORT_WRITES:
+    outputs = import_outputs(name)
+    if outputs is None:
         return None
-    spec = IMPORT_WRITES[name]
-    if spec is None:
-        return []
-    reg, length = spec
-    if reg not in ARG_ORDER:
-        return None
-    value = args.get(reg)
-    if value is None:
-        return None
-    return [(value, value + length)]
+    regions = []
+    for location, length in outputs:
+        value = args.get(location)
+        if value is None:
+            continue
+        if value == 0 and location in OPTIONAL_OUTPUTS.get(name, ()):
+            continue
+        regions.append((value, value + length))
+    return regions

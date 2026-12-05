@@ -1727,6 +1727,28 @@ class Lifter:
             return 'stop', Stop('noreturn', ip, text=f'{contract.name}: {contract.reason}',
                                 info={'event': event, 'callee': contract.name,
                                       'reason': contract.reason, 'source': contract.source})
+        described = None
+        symbolic_outputs = []
+        if import_slot is not None:
+            from . import callsum
+            mod, sym = self.imports[import_slot]
+            import_name = f"{mod}!{sym}"
+            outputs = callsum.import_outputs(import_name)
+            output_values = dict(args)
+            for location, length in outputs or ():
+                if location.startswith("stack"):
+                    offset = int(location[5:]) * 8
+                    address = self.a.bin("add", self.m.reg("rsp", 64),
+                                         self.a.const(offset, 64), 64)
+                    output_values[location] = self.m.load(address, 8, ip, self.img.image_u8)
+            concrete_outputs = {
+                location: self.a.as_const(value) for location, value in output_values.items()
+            }
+            described = callsum.import_region(import_name, concrete_outputs)
+            symbolic_outputs = [
+                (output_values[location], length) for location, length in outputs or ()
+                if concrete_outputs[location] is None
+            ]
         call_writes = self.m.call_write_targets(args)
         # Win64: volatile registers are clobbered by the callee.
         for r in ("rax", "rcx", "rdx", "r8", "r9", "r10", "r11"):
@@ -1747,14 +1769,12 @@ class Lifter:
         # interpretation performed, and only when neither is available does it fall back to a
         # bounded region below the pointer. `probe/callmem.py` and `probe/callcost.py` are the
         # measurements behind each of those three.
-        described = None
-        if import_slot is not None:
-            mod, sym = self.imports[import_slot]
-            from . import callsum
-            described = callsum.import_region(f"{mod}!{sym}",
-                                              {r: self.a.as_const(v) for r, v in args})
         self.m.forget_call_writes(ip, call_writes, observed=failed_stores,
                                   described=described)
+        if self.m.call_memory_model:
+            for address, length in symbolic_outputs:
+                self.m.call_memory_forgotten += 1
+                self.m.forget(address, length, bump=self.m.call_bump_version)
         return "next", nxt
 
     def _ret(self, insn, ip: int, nxt: int) -> tuple[str, object]:

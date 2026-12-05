@@ -353,9 +353,8 @@ class PeImage:
     def is_bss(self, va: int) -> bool:
         """True when `va` is in a section's zero-initialized tail.
 
-        Past `SizeOfRawData` the loader maps zeros, so the region *is* writable
-        but its value at load time is still known. Refusing it along with the
-        rest of a writable section would throw away a fact.
+        Past `SizeOfRawData` the loader maps zeros. This describes initialization;
+        writable bytes may change before the recovered function runs.
         """
         sec = self.section_for_va(va)
         if sec is None:
@@ -410,7 +409,7 @@ class PeImage:
             return True
         if self.is_loader_bound(va, size):
             return False
-        return (not sec.writable) or self.is_bss(va)
+        return not sec.writable and va + max(size, 1) <= sec.end
 
     def summary(self) -> str:
         kind = "PE32+" if self.is64 else "PE32"
