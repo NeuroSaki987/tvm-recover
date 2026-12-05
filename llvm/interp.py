@@ -510,7 +510,7 @@ def _cond_value(block, r: Result, inputs: Inputs) -> int:
     if block.cond in r.temps:
         return r.temps[block.cond]
     short = block.cond.split(':', 1)[0]
-    if short.startswith(('flag_', 'init_', 'mul_undefined_', 'imul_undefined_')):
+    if short.startswith(G.UNDEFINED_FLAG_PREFIXES):
         return inputs.flag(short)
     if re.match(r'^box\d+#\w+$', short):
         return inputs.witness(short)

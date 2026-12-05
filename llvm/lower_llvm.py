@@ -55,7 +55,7 @@ import re
 import sys
 from pathlib import Path
 
-from guestir import CTX_LAYOUT, FLAG_BITS, Block, Function
+from guestir import CTX_LAYOUT, FLAG_BITS, UNDEFINED_FLAG_PREFIXES, Block, Function
 
 I1, I8, I16, I32, I64 = 'i1', 'i8', 'i16', 'i32', 'i64'
 _TY = {1: I1, 8: I8, 16: I16, 32: I32, 64: I64}
@@ -544,6 +544,7 @@ class Emitter:
         if op == 'flagbit':
             return self._flagbit(e[1], e[2])
         if op == 'undef':
+            self.uses.add('undef')
             idx = self.undef_table.index(e[1]) if e[1] in self.undef_table else 0
             r = self.fresh('u')
             self.say(f'{r} = call i32 @tvm_undef_flag(i32 {idx})')
@@ -551,6 +552,7 @@ class Emitter:
             self.say(f'{d} = trunc i32 {r} to i1')
             return f'i1 {d}', 1
         if op == 'witness':
+            self.uses.add('undef')
             # `box<N>#<reg>`, an unmodelled instruction's result: the same witness call, **zero
             # extended to the register width instead of truncated to a bit**. The table and the value
             # are shared with the flag witnesses; only the width differs, and the width is what the
@@ -1000,7 +1002,7 @@ class Emitter:
             # A boxed instruction's result is a *witness*, at register width -- not a flag bit.
             v, vw = self.value(('witness', name), 64)
             return _bare(v), (self.b.cond_width or vw)
-        if name.startswith(('flag_', 'init_', 'mul_undefined_', 'imul_undefined_')):
+        if name.startswith(UNDEFINED_FLAG_PREFIXES):
             v, vw = self.value(('undef', name), 1)
             return _bare(v), (self.b.cond_width or vw)
         cw = self.b.cond_width or self.w.declared.get(self.b.cond)
@@ -1033,7 +1035,7 @@ class Emitter:
             'statements': getattr(self.b, '_source_statement_count', len(self.b.stmts)),
             'value_statements': len(self.b.stmts), 'uses': sorted(self.uses),
             'undef_table': list(self.undef_table),
-            'undef_used': sorted({u for st in self.b.stmts for u in _undef_names(st)}),
+            'undef_used': sorted(_block_undef_names(self.b)),
             'call_sites': [hex(x) for x in self.call_sites],
             'guest_lo': self.guest_lo, 'guest_hi': self.guest_hi,
             'guest_addrs': list(self.guest_addrs),
@@ -1067,6 +1069,17 @@ def _undef_names(st) -> list[str]:
     if isinstance(st.expr, tuple):
         walk(st.expr)
     return out
+
+
+def _block_undef_names(block) -> list[str]:
+    names = list(dict.fromkeys(name for statement in block.stmts
+                               for name in _undef_names(statement)))
+    condition = block.cond.split(':', 1)[0]
+    if (condition.startswith(UNDEFINED_FLAG_PREFIXES)
+            or re.match(r'^box\d+#\w+$', condition)):
+        if condition not in names:
+            names.append(condition)
+    return names
 
 
 def _abs_addresses(st) -> list[int]:
@@ -1148,10 +1161,9 @@ def emit_function(fn: Function, blocks=None,
     # per-block ordering discovered during emission.
     undef_table: list[str] = []
     for b in selected:
-        for st in b.stmts:
-            for name in _undef_names(st):
-                if name not in undef_table:
-                    undef_table.append(name)
+        for name in _block_undef_names(b):
+            if name not in undef_table:
+                undef_table.append(name)
     undef_table.sort()
     if len(undef_table) > 8192:
         raise HazardError(f'{len(undef_table)} distinct undefined flags exceeds the runtime table')

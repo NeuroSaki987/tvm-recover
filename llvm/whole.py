@@ -38,7 +38,7 @@ from execution_status import TERMINAL_BIT, TERMINAL_KINDS, ENCODING, terminal_de
 
 from guestir import CTX_LAYOUT, Block, Function
 from lower_llvm import (Emitter, HazardError, _abs_addresses, _san, _TY, _type_hint,
-                        _undef_names, _require_parsed, target_triple)
+                        _block_undef_names, _require_parsed, target_triple)
 
 
 class WholeRefusal(HazardError):
@@ -72,10 +72,9 @@ def _witness_table(fn: Function) -> list[str]:
     """Every undefined-flag witness the function reads, sorted, as one module-wide index space."""
     table: list[str] = []
     for b in fn.blocks:
-        for st in b.stmts:
-            for name in _undef_names(st):
-                if name not in table:
-                    table.append(name)
+        for name in _block_undef_names(b):
+            if name not in table:
+                table.append(name)
     table.sort()
     if len(table) > 8192:
         raise WholeRefusal(f'{len(table)} distinct undefined flags exceeds the runtime table')
@@ -248,12 +247,11 @@ def emit_chunked(fn: Function, split: int, undef_table: list[str] | None = None,
                                    f'of this function')
     table = _witness_table(fn) if undef_table is None else list(undef_table)
     for b in fn.blocks:
-        for st in b.stmts:
-            for name in _undef_names(st):
-                if name not in table:
-                    raise WholeRefusal(f'witness {name!r} of block #{b.index} is not in the shared '
-                                       'table; a shared index space has to cover every function '
-                                       'that uses it')
+        for name in _block_undef_names(b):
+            if name not in table:
+                raise WholeRefusal(f'witness {name!r} of block #{b.index} is not in the shared '
+                                   'table; a shared index space has to cover every function '
+                                   'that uses it')
 
     pieces = chunk_plan(fn, split)
     first_piece_of_block = {}
@@ -444,12 +442,11 @@ def whole_function_text(fn: Function, undef_table: list[str] | None = None,
     if len(table) > 8192:
         raise WholeRefusal(f'{len(table)} distinct undefined flags exceeds the runtime table')
     for b in fn.blocks:
-        for st in b.stmts:
-            for name in _undef_names(st):
-                if name not in table:
-                    raise WholeRefusal(
-                        f'witness {name!r} of block #{b.index} is not in the shared table; a shared '
-                        'index space has to cover every function that uses it')
+        for name in _block_undef_names(b):
+            if name not in table:
+                raise WholeRefusal(
+                    f'witness {name!r} of block #{b.index} is not in the shared table; a shared '
+                    'index space has to cover every function that uses it')
 
     addrs: set[int] = set()
     uses: set[str] = set()
