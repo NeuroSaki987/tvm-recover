@@ -36,7 +36,7 @@ from __future__ import annotations
 from pathlib import Path
 from execution_status import TERMINAL_BIT, TERMINAL_KINDS, ENCODING, terminal_descriptor
 
-from guestir import CTX_LAYOUT, Block, Function
+from guestir import CTX_LAYOUT, Block, Function, is_input64_name
 from lower_llvm import (Emitter, HazardError, _abs_addresses, _san, _TY, _type_hint,
                         _block_undef_names, _require_parsed, target_triple)
 
@@ -69,7 +69,7 @@ def _terminator(block: Block) -> str:
 
 
 def _witness_table(fn: Function) -> list[str]:
-    """Every undefined-flag witness the function reads, sorted, as one module-wide index space."""
+    """All witness and explicit-input names, sorted in one module-wide index space."""
     table: list[str] = []
     for b in fn.blocks:
         for name in _block_undef_names(b):
@@ -387,6 +387,7 @@ def emit_chunked(fn: Function, split: int, undef_table: list[str] | None = None,
         'statements': sum(getattr(b, '_source_statement_count', len(b.stmts)) for b in fn.blocks),
         'value_statements': sum(len(b.stmts) for b in fn.blocks),
         'undef_table': table, 'mem_mode': mem_mode, 'split': split,
+        'input64_names': [name for name in _witness_table(fn) if is_input64_name(name)],
         'pieces': [{k: v for k, v in p.items() if k != 'live_in_widths'} for p in pieces],
         'n_pieces': n,
         'terminal_piece_status': n + 1,
@@ -554,6 +555,7 @@ def whole_function_text(fn: Function, undef_table: list[str] | None = None,
     manifest = {
         'function': name, 'root': fn.root, 'blocks': [b.index for b in fn.blocks],
         'statements': total_stmts, 'undef_table': table,
+        'input64_names': [name for name in _witness_table(fn) if is_input64_name(name)],
         'guest_lo': lo, 'guest_hi': hi, 'guest_addrs': sorted(addrs),
         'uses': sorted(uses), 'mem_mode': mem_mode, 'dbg_names': names,
         'fuel_encoded_as': 'steps on return, ~steps on exhaustion',

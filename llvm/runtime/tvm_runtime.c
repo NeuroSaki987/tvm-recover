@@ -34,6 +34,7 @@ typedef long long i64;
 #define TVM_MAX_UNDEF 8192
 #ifndef TVM_PAYLOAD
 static int g_undef[TVM_MAX_UNDEF];
+static u64 g_input64[TVM_MAX_UNDEF];
 static int g_stub_hits = 0;
 
 __declspec(dllexport) void tvm_set_undef(int index, int value) {
@@ -41,14 +42,27 @@ __declspec(dllexport) void tvm_set_undef(int index, int value) {
         g_undef[index] = value & 1;
     }
 }
+__declspec(dllexport) void tvm_set_input64(int index, u64 value) {
+    if (index >= 0 && index < TVM_MAX_UNDEF) {
+        g_input64[index] = value;
+    }
+}
+__declspec(dllexport) u64 tvm_input64(int index) {
+    if (index >= 0 && index < TVM_MAX_UNDEF) {
+        return g_input64[index];
+    }
+    return 0;
+}
 __declspec(dllexport) void tvm_clear_undef(void) {
     /* `volatile`, because without it the compiler recognises the loop as `memset` and emits a call
      * to it -- and this module is linked with `/NODEFAULTLIB`, so there is no CRT to resolve it
      * against and the link fails with LNK2019. A volatile pointer defeats the idiom. */
     volatile int *p = g_undef;
+    volatile u64 *inputs = g_input64;
     int i;
     for (i = 0; i < TVM_MAX_UNDEF; i++) {
         p[i] = 0;
+        inputs[i] = 0;
     }
 }
 __declspec(dllexport) int tvm_stub_hits(void) { return g_stub_hits; }

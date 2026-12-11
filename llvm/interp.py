@@ -118,8 +118,12 @@ class Ctx:
 class Inputs:
     """Everything outside the block that the block may read.
 
-    All four sources are explicit because none of them is derivable from the listing, and pretending
+    The sources are explicit because none of them is derivable from the listing, and pretending
     otherwise is exactly the fabrication this project refuses.
+
+    `undef` also supplies `input64` values through `witness()`. Recognized CR/DR and
+    FS/GS base names are explicit model inputs, not recovered CPU or kernel state.
+    These inputs retain all 64 bits; legacy flag and boxed-value paths are unchanged.
 
     `strict` decides what happens when a source is missing. In strict mode (the default) a missing
     value is an error, which is what an audit of the *listing* wants. The differential test uses
@@ -150,11 +154,10 @@ class Inputs:
         return self.undef[name] & 1
 
     def witness(self, name: str) -> int:
-        """The whole witness value, for `box<N>#<reg>` -- an unmodelled instruction's result.
+        """Read a boxed value or an explicit model input from the shared name dictionary.
 
-        The same table as `flag`, without the `& 1`: a boxed value was written to a *register*, and
-        the payload's `tvm_undef_flag` returns the same scalar, so both readings use the same number
-        at the same width.
+        `input64` retains 64 bits and uses `tvm_input64` in compiled code. Boxed values
+        keep their existing `tvm_undef_flag` channel. Neither supplies a real CPU reading.
         """
         self.note('witness:' + name)
         if name not in self.undef:
@@ -215,7 +218,7 @@ def G_width_width(e, hint: int, declared: dict[str, int]) -> int:
         return declared.get(e[1]) or hint
     if op in ('flagbit', 'undef'):
         return 1
-    if op == 'witness':
+    if op in ('witness', 'input64'):
         # `box<N>#<reg>`: an unmodelled instruction's result. **Register-wide, not one bit** -- see
         # the note in `guestir._named`; a one-bit reading of it made the interpreter write zero bytes
         # into a 64-bit slot while the payload wrote one, and the two readings of `0x145c2102c`
@@ -303,7 +306,7 @@ def run_block(block, ctx: Ctx, mem: Mem, inputs: Inputs,
             return (word >> G.FLAG_BITS[flag]) & 1, 1
         if op == 'undef':
             return inputs.flag(e[1]), 1
-        if op == 'witness':
+        if op in ('witness', 'input64'):
             return inputs.witness(e[1]) & _M64, 64
         if op == 'callreg':
             key = (e[1], e[2])
@@ -510,6 +513,8 @@ def _cond_value(block, r: Result, inputs: Inputs) -> int:
     if block.cond in r.temps:
         return r.temps[block.cond]
     short = block.cond.split(':', 1)[0]
+    if G.is_input64_name(short):
+        return inputs.witness(short) & _M64
     if short.startswith(G.UNDEFINED_FLAG_PREFIXES):
         return inputs.flag(short)
     if re.match(r'^box\d+#\w+$', short):

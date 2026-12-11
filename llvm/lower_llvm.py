@@ -55,7 +55,7 @@ import re
 import sys
 from pathlib import Path
 
-from guestir import CTX_LAYOUT, FLAG_BITS, UNDEFINED_FLAG_PREFIXES, Block, Function
+from guestir import CTX_LAYOUT, FLAG_BITS, UNDEFINED_FLAG_PREFIXES, Block, Function, is_input64_name
 
 I1, I8, I16, I32, I64 = 'i1', 'i8', 'i16', 'i32', 'i64'
 _TY = {1: I1, 8: I8, 16: I16, 32: I32, 64: I64}
@@ -182,7 +182,7 @@ class Widths:
             return self.declared.get(e[1]) or hint
         if op in ('flagbit', 'undef'):
             return 1
-        if op == 'witness':
+        if op in ('witness', 'input64'):
             return 64
         if op == 'bin':
             # **A comparison's declared width is the width of the *result*, and in this engine that
@@ -459,6 +459,10 @@ class Emitter:
                 if e[1] not in self.undef_names:
                     self.undef_names.append(e[1])
                 self.uses.add('undef')
+            elif op == 'input64':
+                if e[1] not in self.undef_names:
+                    self.undef_names.append(e[1])
+                self.uses.add('input64')
             elif op == 'callreg':
                 self.uses.add('callreg')
             elif op in ('load', 'hload'):
@@ -563,6 +567,14 @@ class Emitter:
             d = self.fresh('uw')
             self.say(f'{d} = zext i32 {r} to i64')
             return f'i64 {d}', 64
+        if op == 'input64':
+            self.uses.add('input64')
+            if e[1] not in self.undef_table:
+                raise HazardError(f'explicit input {e[1]!r} is not in the shared witness table')
+            idx = self.undef_table.index(e[1])
+            value = self.fresh('input')
+            self.say(f'{value} = call i64 @tvm_input64(i32 {idx})')
+            return f'i64 {value}', 64
         if op == 'callreg':
             if e[1] not in CTX_LAYOUT:
                 raise HazardError(f'`callr{e[1]}#{e[2]}` names no register')
@@ -998,6 +1010,9 @@ class Emitter:
             bare, aw = hit
             return bare, (self.b.cond_width or aw)
         name = self.b.cond.split(':', 1)[0]
+        if is_input64_name(name):
+            value, width = self.value(('input64', name), 64)
+            return _bare(value), width
         if re.match(r'^box\d+#\w+$', name):
             # A boxed instruction's result is a *witness*, at register width -- not a flag bit.
             v, vw = self.value(('witness', name), 64)
@@ -1008,6 +1023,8 @@ class Emitter:
         cw = self.b.cond_width or self.w.declared.get(self.b.cond)
         if cw is None:
             raise HazardError(f'branch condition {self.b.cond!r} has no width')
+        if self.b.cond not in self.w.declared:
+            raise HazardError(f'branch condition {self.b.cond!r} has no definition')
         return f'%{_san(self.b.cond)}', cw
 
     def body_terminator(self, forks: bool, i0: int, i1: int) -> None:
@@ -1036,6 +1053,8 @@ class Emitter:
             'value_statements': len(self.b.stmts), 'uses': sorted(self.uses),
             'undef_table': list(self.undef_table),
             'undef_used': sorted(_block_undef_names(self.b)),
+            'input64_names': sorted(name for name in _block_undef_names(self.b)
+                                    if is_input64_name(name)),
             'call_sites': [hex(x) for x in self.call_sites],
             'guest_lo': self.guest_lo, 'guest_hi': self.guest_hi,
             'guest_addrs': list(self.guest_addrs),
@@ -1045,11 +1064,12 @@ class Emitter:
 
 
 def _undef_names(st) -> list[str]:
-    """The undefined-flag witnesses a statement reads, in first-occurrence order.
+    """The shared witness and explicit-input names a statement reads, in first-occurrence order.
 
     `('witness', ...)` is the same table read at register width, so it belongs here too: the payload
     header's table is what `tvm_undef_flag` indexes, and an index assigned on one side and not the
     other would make the two readings use different values.
+    `input64` shares this name-to-index mapping but reads a separate full-width input table.
     """
     out: list[str] = []
 
@@ -1060,7 +1080,7 @@ def _undef_names(st) -> list[str]:
             for y in e:
                 walk(y)
             return
-        if e[0] in ('undef', 'witness') and e[1] not in out:
+        if e[0] in ('undef', 'witness', 'input64') and e[1] not in out:
             out.append(e[1])
         for x in e[1:]:
             if isinstance(x, tuple):
@@ -1076,7 +1096,8 @@ def _block_undef_names(block) -> list[str]:
                                for name in _undef_names(statement)))
     condition = block.cond.split(':', 1)[0]
     if (condition.startswith(UNDEFINED_FLAG_PREFIXES)
-            or re.match(r'^box\d+#\w+$', condition)):
+            or re.match(r'^box\d+#\w+$', condition)
+            or is_input64_name(condition)):
         if condition not in names:
             names.append(condition)
     return names
@@ -1113,6 +1134,8 @@ def _type_hint(uses) -> list[str]:
     decls = []
     if 'undef' in uses:
         decls.append('declare i32 @tvm_undef_flag(i32)')
+    if 'input64' in uses:
+        decls.append('declare i64 @tvm_input64(i32)')
     if 'callreg' in uses or 'flagbit' in uses:
         decls.append('declare i64 @tvm_call_reg(i32, i32)')
         decls.append('declare i64 @tvm_call_flags(i32)')
