@@ -340,6 +340,7 @@ def emit_module(paths: list[Path], fuel: int = FUEL,
                  '!900 = !{i32 4, !"cf-protection-branch", i32 1}\n'
                  '!901 = !{i32 4, !"cf-protection-return", i32 1}\n')
     return {'text': text, 'table': table, 'manifests': manifests, 'refusals': refusals,
+            'input64_names': [name for name in table if G.is_input64_name(name)],
             'uses': sorted(uses), 'fuel': fuel, 'native_bits': native_bits}
 
 
@@ -672,10 +673,16 @@ def write_gen_source(path: Path, manifests: list[dict], table: list[str],
         out.append(f'const int tvm_witness[] = {{ {vals} }};')
     else:
         out.append('const int tvm_witness[] = { 0 };')
+    input_values = ', '.join(f'{WITNESS_VALUE & 0xFFFFFFFFFFFFFFFF}ULL' for _ in table) or '0ULL'
+    out.append(f'const u64 tvm_input64_values[] = {{ {input_values} }};')
     out += [
         '',
         'int tvm_undef_flag(int which) {',
         '    return (which >= 0 && (unsigned)which < tvm_witness_count) ? tvm_witness[which] : 0;',
+        '}',
+        '',
+        'u64 tvm_input64(int which) {',
+        '    return (which >= 0 && (unsigned)which < tvm_witness_count) ? tvm_input64_values[which] : 0;',
         '}',
         '',
         '/* The seeded register file per function. Exported (not `static`) so the linker map gives it an',
@@ -1245,6 +1252,9 @@ def build(paths: list[Path], out_dir: Path, opt: int = 0, fuel: int = FUEL,
         'refusals': mod['refusals'], 'slots': SLOTS, 'slot_bits': SLOT_BITS,
         'state_bytes': STATE_BYTES, 'state_offsets': OFF, 'fuel': fuel,
         'witnesses': len(mod['table']), 'witness_value': WITNESS_VALUE,
+        'input64_names': mod['input64_names'],
+        'inputs_assigned': {name: WITNESS_VALUE & 0xFFFFFFFFFFFFFFFF
+                            for name in mod['input64_names']},
         'api': parsed['api'], 'links': checks,
         'pdb': str(pdb_path) if pdb_path else None,
         'debug_names': (sum(len(m['dbg_names']) for m in mod['manifests'])

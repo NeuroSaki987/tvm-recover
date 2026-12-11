@@ -121,6 +121,7 @@ def build_module(text: str, tag: str, opt: int = 2) -> Path:
     toolchain.emit_object(text, str(obj), opt=opt)
     exports = tuple(f'/EXPORT:{n}' for n in re.findall(r'^define \S+ @(\w+)\(', text, re.M))
     exports += ('/EXPORT:tvm_set_undef', '/EXPORT:tvm_clear_undef',
+                '/EXPORT:tvm_set_input64', '/EXPORT:tvm_input64',
                 '/EXPORT:tvm_stub_hits', '/EXPORT:tvm_reset_stub_hits')
     toolchain.link_dll([str(obj), str(runtime_object())], str(dll), extra_args=exports)
     return dll
@@ -211,7 +212,7 @@ class Region:
 
 
 def compare_block(fn, block, dll_path: Path, verbose: bool = False, opt: int = 2) -> dict:
-    """Run one block through both paths for every value of every witness, and compare.
+    """Compare one block using flag assignments and binary samples for explicit 64-bit inputs.
 
     The case loop is wrapped in a **region-growth retry**. Fourteen blocks compute a guest address from
     register values, and with any fixed set of register seeds that address falls outside every reserved
@@ -247,6 +248,8 @@ def compare_block(fn, block, dll_path: Path, verbose: bool = False, opt: int = 2
     call.argtypes = [ctypes.c_void_p]
     set_undef = lib.tvm_set_undef
     set_undef.argtypes = [ctypes.c_int, ctypes.c_int]
+    set_input64 = lib.tvm_set_input64
+    set_input64.argtypes = [ctypes.c_int, ctypes.c_uint64]
     lib.tvm_clear_undef.argtypes = []
     stub_hits = lib.tvm_stub_hits
     stub_hits.restype = ctypes.c_int
@@ -271,6 +274,8 @@ def compare_block(fn, block, dll_path: Path, verbose: bool = False, opt: int = 2
                 assign[w] = (h >> 16) & 1
             cases.append(assign)
         mode = f'sampled {len(cases)} of 2^{len(witnesses)}'
+    if any(G.is_input64_name(name) for name in witnesses):
+        mode = f'binary sampling: {len(cases)} assignments; input64 domain not exhausted'
     res['witness_count'] = len(witnesses)
     res['cases_mode'] = mode
     table = man['undef_table']
@@ -312,7 +317,10 @@ def compare_block(fn, block, dll_path: Path, verbose: bool = False, opt: int = 2
             buf = ctypes.create_string_buffer(bytes(ctx_b.mem), len(ctx_b.mem))
             lib.tvm_clear_undef()
             for i, name in enumerate(table):
-                set_undef(i, vals.get(name, 0))
+                if G.is_input64_name(name):
+                    set_input64(i, vals.get(name, 0))
+                else:
+                    set_undef(i, vals.get(name, 0))
             lib.tvm_reset_stub_hits()
             fault = ''
             native_succ = None

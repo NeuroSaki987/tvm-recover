@@ -14,6 +14,9 @@ Partial writes still update only the recorded byte slice. `in.<reg>` and
 
 The legacy canonical/version-renaming probe is only an alpha-renaming census;
 it is not a proof that register versions may be ignored during execution.
+
+`ctrl_crN`, `ctrl_drN`, and `fs_base`/`gs_base` with an optional `#N` epoch
+parse as `('input64', name)`: explicit 64-bit model inputs, not recovered CPU state.
 """
 
 from __future__ import annotations
@@ -54,6 +57,7 @@ _OPERATORS = sorted(_INFIX, key=len, reverse=True)
 _RE_HEX = re.compile(r'0x[0-9a-fA-F]+')
 _RE_DEC = re.compile(r'\d+')
 _RE_NAME = re.compile(r'[A-Za-z_][\w.#]*')
+_RE_INPUT64_NAME = re.compile(r'(?:ctrl_(?:cr|dr)[0-9]+|(?:fs|gs)_base(?:#[0-9]+)?)')
 
 
 class ParseError(Exception):
@@ -89,6 +93,11 @@ class ParseError(Exception):
 #   ('pack', pairs, base)          `pack_flags(cf=..., ...)`
 #   ('insert', prev, lo, bits, value)
 #   ('call', target, args, site)   `call 0x14000d4e0(rcx=..., ...) @0x14014c690`
+
+
+def is_input64_name(name: str) -> bool:
+    """Recognize explicit 64-bit model inputs, without claiming a recovered CPU value."""
+    return _RE_INPUT64_NAME.fullmatch(name) is not None
 
 
 class ExprParser:
@@ -258,6 +267,10 @@ class ExprParser:
         if m:
             self.pos = m.end()
             w = int(m.group(1))
+        if is_input64_name(name):
+            if w not in (None, 64):
+                raise ParseError(f'explicit input {name!r} is 64 bits, not {w}')
+            return ('input64', name)
         if name.startswith('guest_'):
             tail = name[len('guest_'):]
             head, _, last = tail.rpartition('_')
@@ -582,6 +595,11 @@ def parse_listing(text: str, path: Path | None = None) -> Function:
                     # 1 by definition (`test` consumes bits, and `interp` reads a flag as one bit too).
                     if cur.cond.startswith(UNDEFINED_FLAG_PREFIXES):
                         cur.cond_width = 1
+                if is_input64_name(cur.cond):
+                    if cur.cond_width not in (0, 64):
+                        raise ParseError(f'explicit input {cur.cond!r} is 64 bits, '
+                                         f'not {cur.cond_width}')
+                    cur.cond_width = 64
             for vm_ in _RE_WHEN.finditer(st.text):
                 if vm_.group(1) == '0':
                     cur.when0 = vm_.group(2)
@@ -832,7 +850,7 @@ def _full_reg(short: str) -> str:
 
 def features(block: Block) -> dict:
     f = {k: 0 for k in ('ctx', 'home', 'guest_mem', 'history', 'call', 'callreg', 'flagbit',
-                        'undef', 'witness', 'select', 'narrow', 'pack', 'insert', 'term_multi',
+                        'undef', 'witness', 'input64', 'select', 'narrow', 'pack', 'insert', 'term_multi',
                         'term_unresolved')}
 
     def walk(e):
@@ -851,6 +869,8 @@ def features(block: Block) -> dict:
             f['undef'] += 1
         elif op == 'witness':
             f['witness'] += 1
+        elif op == 'input64':
+            f['input64'] += 1
         elif op == 'sel':
             f['select'] += 1
         elif op == 'load':

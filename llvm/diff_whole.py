@@ -61,20 +61,24 @@ BRANCH_LISTINGS = Path(__file__).resolve().parent.parent / 'out' / 'branch-condi
 
 
 def _cases(table: list[str]) -> tuple[list[dict], str]:
-    """Witness assignments. Exhaustive while that is affordable, sampled otherwise -- and said."""
+    """Flag assignments, with explicit 64-bit inputs limited to documented binary samples."""
     if len(table) <= MAX_EXHAUSTIVE:
-        return ([{w: (m >> i) & 1 for i, w in enumerate(table)}
-                 for m in range(1 << len(table))],
-                f'exhaustive over 2^{len(table)}')
-    cases = [{w: 0 for w in table}, {w: 1 for w in table}]
-    for s in range(MAX_SAMPLES):
-        h = (s * 0x9E3779B1 + 0x5EED) & 0x7FFFFFFF
-        a = {}
-        for w in table:
-            h = (h * 1103515245 + 12345) & 0x7FFFFFFF
-            a[w] = (h >> 16) & 1
-        cases.append(a)
-    return cases, f'sampled {len(cases)} of 2^{len(table)}'
+        cases = [{w: (mask >> index) & 1 for index, w in enumerate(table)}
+                 for mask in range(1 << len(table))]
+        mode = f'exhaustive over 2^{len(table)}'
+    else:
+        cases = [{w: 0 for w in table}, {w: 1 for w in table}]
+        for sample in range(MAX_SAMPLES):
+            value = (sample * 0x9E3779B1 + 0x5EED) & 0x7FFFFFFF
+            assignment = {}
+            for name in table:
+                value = (value * 1103515245 + 12345) & 0x7FFFFFFF
+                assignment[name] = (value >> 16) & 1
+            cases.append(assignment)
+        mode = f'sampled {len(cases)} of 2^{len(table)}'
+    if any(G.is_input64_name(name) for name in table):
+        mode = f'binary sampling: {len(cases)} assignments; input64 domain not exhausted'
+    return cases, mode
 
 
 def _ctx_seed() -> dict[str, int]:
@@ -112,6 +116,8 @@ def compare_function(fn, fuel: int, opt: int = 2) -> dict:
     call.argtypes = [ctypes.c_void_p, ctypes.c_int64]
     set_undef = lib.tvm_set_undef
     set_undef.argtypes = [ctypes.c_int, ctypes.c_int]
+    set_input64 = lib.tvm_set_input64
+    set_input64.argtypes = [ctypes.c_int, ctypes.c_uint64]
     lib.tvm_clear_undef.argtypes = []
     table = man['undef_table']
 
@@ -137,7 +143,10 @@ def compare_function(fn, fuel: int, opt: int = 2) -> dict:
             buf = ctypes.create_string_buffer(bytes(ctx_b.mem), len(ctx_b.mem))
             lib.tvm_clear_undef()
             for i, name in enumerate(table):
-                set_undef(i, vals.get(name, 0))
+                if G.is_input64_name(name):
+                    set_input64(i, vals.get(name, 0))
+                else:
+                    set_undef(i, vals.get(name, 0))
             fault = ''
             ret = None
             try:
