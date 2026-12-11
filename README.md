@@ -116,6 +116,9 @@ python -m core.devirt input.exe --out=../out/listings
 
 每个 listing 的头部会写明这次运行是否**被截断**；截断的 listing 是下界，不是完整函数。
 
+AMD64 异常元数据可补充入口分析的解码锚点；这些地址不会直接算作已恢复函数。
+设置 `TVM_SEH=0` 可关闭此功能。解析范围、保守回退和测试见 [seh/README.md](seh/README.md)。
+
 ### 理解单个函数
 
 ```bash
