@@ -92,6 +92,9 @@ def _anchors(img) -> dict[int, set[str]]:
                         for ordinal, (target_rva,) in enumerate(struct.iter_unpack('<I', table[:len(table) // 4 * 4])):
                             if target_rva and not rva <= target_rva < rva + size:
                                 add(base + target_rva, f'export-index:{ordinal}')
+    from . import sehl
+    for address, reason in sehl.code_anchors(img).items():
+        add(address, reason)
     return out
 
 
@@ -110,7 +113,8 @@ def analyze_entries(img, vm_section: str = '.tvm0',
     cache = getattr(img, '_entry_analysis_cache', None)
     if cache is None:
         cache = img._entry_analysis_cache = {}
-    key = (vm_section, instruction_limit)
+    from . import sehl
+    key = (vm_section, instruction_limit, sehl.enabled())
     if key in cache:
         return cache[key]
     candidates = raw_candidates(img, vm_section)
